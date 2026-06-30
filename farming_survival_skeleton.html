@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Farming Survival - Skeleton</title>
+<style>
+  body { font-family: monospace; background: #1e2b1e; color: #eaf2ea; max-width: 700px; margin: 30px auto; padding: 0 16px; }
+  h1 { color: #9fe89f; }
+  #plots { display: flex; gap: 10px; flex-wrap: wrap; margin: 16px 0; }
+  .plot { border: 1px solid #4a6b4a; padding: 10px; width: 140px; min-height: 90px; background: #25382a; }
+  .plot.empty { color: #7c8c7c; }
+  button { background: #3c6b3c; color: #eaf2ea; border: none; padding: 6px 10px; margin: 2px; cursor: pointer; }
+  button:disabled { background: #2a3a2a; color: #5a6a5a; cursor: not-allowed; }
+  #log { background: #142014; padding: 10px; height: 140px; overflow-y: auto; font-size: 0.85em; }
+  #shop button { display: block; width: 100%; text-align: left; }
+  .stat { font-size: 1.1em; margin-right: 20px; }
+</style>
+</head>
+<body>
+
+<h1>🌱 Farming Survival - Skeleton Demo</h1>
+
+<div>
+  <span class="stat">💰 Money: <span id="moneyDisplay"></span></span>
+  <span class="stat">📅 Day: <span id="dayDisplay"></span></span>
+</div>
+
+<h3>Plots</h3>
+<div id="plots"></div>
+
+<h3>Shop (click a crop, then click an empty plot)</h3>
+<div id="shop"></div>
+
+<button id="advanceBtn">Advance Day ▶</button>
+
+<h3>Event Log</h3>
+<div id="log"></div>
+
+<script>
+/* =========================================================
+   LESSON NOTES (for A):
+   This is a SKELETON. It works, but it's intentionally simple
+   so you can extend it. Ideas to try after you understand it:
+     - Add a "season" system that changes which crops are available
+     - Add weather that persists for multiple days instead of one event/day
+     - Add an upgrade (better tools = higher successChance)
+     - Save/load with localStorage (works fine once this runs in
+       your own project outside of Claude - just not inside this demo)
+   ========================================================= */
+
+// ---- DATA: crops you can plant ----
+// Each crop is an investment: pay `cost`, wait `growDays`, then it
+// resolves based on `successChance`. If it succeeds, you earn a
+// random amount between minProfit and maxProfit. If it fails, you
+// just lose what you invested.
+const CROPS = {
+  lettuce: { name: "Lettuce", cost: 10, growDays: 2, successChance: 0.90, minProfit: 14, maxProfit: 22 },
+  wheat:   { name: "Wheat",   cost: 15, growDays: 3, successChance: 0.85, minProfit: 20, maxProfit: 32 },
+  tomato:  { name: "Tomato",  cost: 25, growDays: 4, successChance: 0.70, minProfit: 38, maxProfit: 65 },
+  pumpkin: { name: "Pumpkin", cost: 50, growDays: 6, successChance: 0.55, minProfit: 85, maxProfit: 170 },
+};
+
+// ---- DATA: random event table ----
+// Each day there's a chance one of these fires. Events either shift
+// the successChance of crops currently growing (good = higher chance
+// to succeed, bad = lower) or directly change your money.
+const RANDOM_EVENTS = [
+  { name: "Gentle Rain",     description: "Perfect growing weather.",            successModifier:  0.15, moneyModifier: 0   },
+  { name: "Drought",         description: "A dry spell stresses your plants.",   successModifier: -0.20, moneyModifier: 0   },
+  { name: "Pest Invasion",   description: "Bugs are chewing through the field.", successModifier: -0.15, moneyModifier: 0   },
+  { name: "Market Spike",    description: "Produce prices jump in town.",        successModifier:  0,    moneyModifier: 20  },
+  { name: "Local Festival",  description: "Festival-goers pay well for food.",   successModifier:  0,    moneyModifier: 30  },
+  { name: "Broken Tool",     description: "You pay out of pocket for repairs.",  successModifier:  0,    moneyModifier: -15 },
+];
+const EVENT_CHANCE_PER_DAY = 0.4; // 40% chance something happens each day
+
+// ---- GAME STATE ----
+// `plots` is an array of either null (empty) or an object describing
+// what's currently growing there. This is the same "list of dicts"
+// pattern from the Sails Ahead lessons - just JS objects instead of
+// Python dicts.
+const state = {
+  money: 60,
+  day: 1,
+  selectedCrop: null,
+  plots: [null, null, null, null],
+};
+
+// ---- CORE FUNCTIONS ----
+
+function plantCrop(plotIndex, cropKey) {
+  const crop = CROPS[cropKey];
+  if (state.money < crop.cost) {
+    log(`Not enough money to plant ${crop.name}.`);
+    return;
+  }
+  if (state.plots[plotIndex] !== null) {
+    log(`That plot is already in use.`);
+    return;
+  }
+  state.money -= crop.cost;
+  state.plots[plotIndex] = {
+    cropKey: cropKey,
+    daysLeft: crop.growDays,
+    successChance: crop.successChance, // copied so events can adjust it without changing the base CROPS data
+  };
+  log(`Planted ${crop.name} in plot ${plotIndex + 1} for $${crop.cost}.`);
+  render();
+}
+
+function rollRandomEvent() {
+  if (Math.random() > EVENT_CHANCE_PER_DAY) return; // nothing happens
+
+  const event = RANDOM_EVENTS[Math.floor(Math.random() * RANDOM_EVENTS.length)];
+  log(`⚡ Event: ${event.name} — ${event.description}`);
+
+  state.money += event.moneyModifier;
+  if (event.moneyModifier !== 0) {
+    log(`  Money ${event.moneyModifier > 0 ? "+" : ""}${event.moneyModifier}`);
+  }
+
+  // Apply successChance shift to every plot currently growing
+  state.plots.forEach((plot) => {
+    if (plot !== null) {
+      plot.successChance = clamp(plot.successChance + event.successModifier, 0.05, 0.98);
+    }
+  });
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function advanceDay() {
+  state.day += 1;
+  rollRandomEvent();
+
+  state.plots.forEach((plot, i) => {
+    if (plot === null) return;
+    plot.daysLeft -= 1;
+    if (plot.daysLeft <= 0) {
+      resolveHarvest(i);
+    }
+  });
+
+  render();
+}
+
+function resolveHarvest(plotIndex) {
+  const plot = state.plots[plotIndex];
+  const crop = CROPS[plot.cropKey];
+  const success = Math.random() < plot.successChance;
+
+  if (success) {
+    const profit = Math.floor(rand(crop.minProfit, crop.maxProfit));
+    state.money += profit;
+    log(`✅ Plot ${plotIndex + 1}: ${crop.name} harvested for $${profit}!`);
+  } else {
+    log(`❌ Plot ${plotIndex + 1}: ${crop.name} crop failed. Investment lost.`);
+  }
+
+  state.plots[plotIndex] = null; // plot is free again
+}
+
+function rand(min, max) {
+  return Math.random() * (max - min) + min;
+}
+
+function log(message) {
+  const logDiv = document.getElementById("log");
+  const line = document.createElement("div");
+  line.textContent = `Day ${state.day}: ${message}`;
+  logDiv.prepend(line);
+}
+
+// ---- RENDERING (DOM manipulation) ----
+
+function render() {
+  document.getElementById("moneyDisplay").textContent = state.money;
+  document.getElementById("dayDisplay").textContent = state.day;
+  renderPlots();
+  renderShop();
+}
+
+function renderPlots() {
+  const plotsDiv = document.getElementById("plots");
+  plotsDiv.innerHTML = "";
+
+  state.plots.forEach((plot, i) => {
+    const div = document.createElement("div");
+    div.className = "plot" + (plot === null ? " empty" : "");
+
+    if (plot === null) {
+      div.textContent = `Plot ${i + 1}: empty`;
+      if (state.selectedCrop) {
+        const btn = document.createElement("button");
+        btn.textContent = `Plant ${CROPS[state.selectedCrop].name}`;
+        btn.onclick = () => plantCrop(i, state.selectedCrop);
+        div.appendChild(document.createElement("br"));
+        div.appendChild(btn);
+      }
+    } else {
+      const crop = CROPS[plot.cropKey];
+      div.innerHTML = `
+        <strong>${crop.name}</strong><br>
+        ${plot.daysLeft} day(s) left<br>
+        chance: ${Math.round(plot.successChance * 100)}%
+      `;
+    }
+    plotsDiv.appendChild(div);
+  });
+}
+
+function renderShop() {
+  const shopDiv = document.getElementById("shop");
+  shopDiv.innerHTML = "";
+
+  Object.keys(CROPS).forEach((key) => {
+    const crop = CROPS[key];
+    const btn = document.createElement("button");
+    btn.textContent = `${crop.name} — $${crop.cost} | ${crop.growDays}d | ${Math.round(crop.successChance * 100)}% | profit $${crop.minProfit}-${crop.maxProfit}`;
+    btn.disabled = state.money < crop.cost;
+    if (state.selectedCrop === key) btn.style.outline = "2px solid #9fe89f";
+    btn.onclick = () => {
+      state.selectedCrop = key;
+      render();
+    };
+    shopDiv.appendChild(btn);
+  });
+}
+
+// ---- EVENT LISTENERS ----
+document.getElementById("advanceBtn").onclick = advanceDay;
+
+// ---- INIT ----
+log("Welcome to the farm. Pick a crop, then plant it in an empty plot.");
+render();
+</script>
+</body>
+</html>
